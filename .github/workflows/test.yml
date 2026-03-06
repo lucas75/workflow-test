@@ -26,36 +26,67 @@ jobs:
       - name: Checkout Main Repo
         uses: actions/checkout@v4             
 
-      - name: Checkout additional repositories from JSON
+      - name: Checkout repositories specified at .github/additional-repos.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CURRENT_BRANCH: ${{ github.ref_name }}
+        shell: python3
         run: |
-          set -euo pipefail
-          JSON_FILE=".github/additional-repos.json"
-          if [ ! -f "$JSON_FILE" ]; then
-            echo "No additional repos JSON found at $JSON_FILE; skipping."
-            exit 0
-          fi
-          sudo apt-get update -y
-          sudo apt-get install -y jq git
-          mkdir -p additional-repositories
-          jq -c '.repos[]' "$JSON_FILE" | while read -r item; do
-            repo=$(echo "$item" | jq -r '.repo')
-            ref=$(echo "$item" | jq -r '.ref // "main"')
-            path=$(echo "$item" | jq -r '.path')
-            echo "Cloning $repo@$ref into $path"
-            mkdir -p "$(dirname "$path")"
-            git clone --depth 1 --branch "$ref" "https://x-access-token:${GITHUB_TOKEN}@github.com/${repo}.git" "additional-repositories/$path"
-          done
-          mv additional-repositories/* ..
+          import json, os, subprocess
+
+          # le o arquivo additional-repos.json
+          try:
+            with open(".github/additional-repos.json", "r") as f:
+              data = json.load(f)
+          except FileNotFoundError:
+            print(f"No additional repos JSON found at {JSON_FILE}; skipping.")
+            exit(0)
+          except json.JSONDecodeError as e:
+            print(f"Erro de proecessamento do JSON: {JSON_FILE}: {e}")
+            exit(1)
+
+          # prepara o diretório de saída
+          os.makedirs("additional-repositories", exist_ok=True)
+
+          # loop principal...
+          for item in data.get("repos", []):
+              repo = item.get("repo")
+              ref = item.get("ref", "main")
+              path = item.get("path", ".")
+              print(f"Cloning {repo}@{ref} into {path}")              
+
+              # impede a utilização de branches que não passaram pelo processo de aprovação em prd
+              if os.environ["CURRENT_BRANCH"] == "main":
+                if ref != "main" and not ref.startswith("release/")
+                  print("Em produção, ref só pode ser main ou release/*)
+
+              # impede o uso de libs fora do prefixo autorizado
+              if not repo.startswith("lucas75/"):
+                print("Apenas projetos do mesmo prefixo podem ser incluídos dessa forma")  
+                exit(1)
+              
+              target_dir = f"additional-repositories/{path}"
+              os.makedirs(os.path.dirname(target_dir), exist_ok=True)
+
+              github_token = os.environ.get("GITHUB_TOKEN")
+              if not github_token:
+                print("GITHUB_TOKEN environment variable is not set")
+                exit(1)
+              
+              subprocess.run([
+                  "git", "clone", 
+                  "--depth", "1", 
+                  "--branch", ref, 
+                  f"https://x-access-token:{github_token}@github.com/{repo}.git", 
+                  target_dir
+              ], check=True)
+
+          # Move tudo para o diretorio final    
+          subprocess.run("mv additional-repositories/* ..", shell=True)
 
       - name: Tree Affter Checkout
         run: |
           tree $GITHUB_WORKSPACE/..                 
-
-      - name: Tree Affter Fix Locations
-        run: |
-          tree $GITHUB_WORKSPACE/..
 
       # Runs a single command using the runners shell
       - name: Run a one-line script
